@@ -14,6 +14,9 @@ public class Main extends Activity {
  String pending;
  WebView web;
  LiveCamera live;
+ final java.util.concurrent.ExecutorService collectorQueue=java.util.concurrent.Executors.newSingleThreadExecutor();
+ CollectorEngine collector;
+ @JavascriptInterface public boolean hasCollector(){return CollectorEngine.AVAILABLE;}
  final int CAMERA_REQUEST = 41;
  @JavascriptInterface public void startLive(){
   runOnUiThread(()->{
@@ -25,7 +28,8 @@ public class Main extends Activity {
  }
  void showLive(){
   if(live!=null)return;
-  live=new LiveCamera(this);
+  if(CollectorEngine.AVAILABLE && collector==null)collector=new CollectorEngine(this);
+  live=new LiveCamera(this,collector);
   addContentView(live,new android.view.ViewGroup.LayoutParams(-1,-1));
  }
  @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){

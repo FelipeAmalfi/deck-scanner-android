@@ -12,6 +12,7 @@ import java.util.List;
 @SuppressWarnings("deprecation")
 final class LiveCamera extends FrameLayout implements TextureView.SurfaceTextureListener {
  private final Main host;
+ private final CollectorEngine collector;
  private final TextureView preview;
  private final View guide;
  private final TextView status;
@@ -19,8 +20,8 @@ final class LiveCamera extends FrameLayout implements TextureView.SurfaceTexture
  private boolean reading, closed;
  private long lastPreviewUpdate;
 
- LiveCamera(Main host){
-  super(host); this.host=host;
+ LiveCamera(Main host, CollectorEngine engine){
+  super(host); this.host=host; this.collector=engine;
   setBackgroundColor(0xff10121b);
   preview=new TextureView(host);
   addView(preview,new LayoutParams(-1,-1));
@@ -96,13 +97,14 @@ final class LiveCamera extends FrameLayout implements TextureView.SurfaceTexture
  void frame(){
   if(closed || reading)return;
   if(camera==null || lastPreviewUpdate==0 || android.os.SystemClock.elapsedRealtime()-lastPreviewUpdate>1500){
-   host.liveEvent("frame","");return;
+   host.liveEvent(collector==null?"frame":"cv-result","");return;
   }
   // Sample the exact visible guide from the transformed preview.
   int w=Math.min(720,preview.getWidth()), h=Math.max(1,Math.round(w*preview.getHeight()/(float)Math.max(1,preview.getWidth())));
   if(w<1)return;
   Bitmap full=preview.getBitmap(w,h);
-  if(full==null){host.liveEvent("frame","");return;}
+  if(full==null){host.liveEvent(collector==null?"frame":"cv-result","");return;}
+  if(collector!=null){recognize(full);return;}
   RectF rect=box(w,h);
   Bitmap card=Bitmap.createBitmap(full,Math.round(rect.left),Math.round(rect.top),Math.round(rect.width()),Math.round(rect.height()));
   if(card!=full)full.recycle();
@@ -116,6 +118,20 @@ final class LiveCamera extends FrameLayout implements TextureView.SurfaceTexture
    final String jpeg=payload;
    host.runOnUiThread(()->{reading=false;if(!closed)host.liveEvent("frame",jpeg);});
   },"mana-live-frame").start();
+ }
+ private void recognize(Bitmap bitmap){
+  reading=true;
+  host.collectorQueue.execute(()->{
+   String result="";
+   String error=null;
+   try{result=collector.identify(bitmap);}
+   catch(Exception|LinkageError failure){
+    android.util.Log.e("ManaCV","Local recognition unavailable",failure);error="Não consegui carregar o reconhecimento local.";
+   }finally{bitmap.recycle();}
+   final String message=error==null?result:error;
+   final String event=error==null?"cv-result":"cv-error";
+   host.runOnUiThread(()->{reading=false;if(!closed)host.liveEvent(event,message);});
+  });
  }
  void feedback(String value){
   boolean hit=value.startsWith("+");

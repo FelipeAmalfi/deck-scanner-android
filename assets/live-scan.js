@@ -2,6 +2,49 @@
 ;(function(){
  let active=false, starting=false, epoch=0, entries=[], stable='', streak=0, latched='', lastLookup=-Infinity, resetAt=0
  const index=new Map(), queried=new Set()
+ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
+ let cvMode=false,cvWarmed=false,cvCache=new Map(),cvBusy=false,cvReviewVersion=0
+ function cvHit(value){
+  if(!active||!cvMode)return
+  try{
+   if(!cvWarmed){cvWarmed=true;tell('Enquadre a carta inteira. O reconhecimento roda no aparelho.')}
+   if(!value){stable='';streak=0;return}
+   const hit=JSON.parse(value)
+   if(!uuid.test(hit.id)||!uuid.test(hit.oracle))return
+   const key=hit.oracle
+   if(stable!==key){stable=key;streak=1;return}
+   if(++streak<2||latched===key)return
+   latched=key
+   entries.push({vision:hit,selected:'',foil:false,qty:1,...(cvCache.has(hit.id)?{candidate:cvCache.get(hit.id)}:{})})
+   tell('+Carta reconhecida · '+entries.length+' na sessão')
+  }finally{timer()}
+ }
+ async function resolveReview(version){
+  if(cvBusy)return
+  cvBusy=true
+  try{
+   for(const item of entries.slice()){
+    if(active||!$('#live-items')||version!==cvReviewVersion)return
+    if(!item.vision||item.candidate)continue
+    try{
+     const hint=await api(item.vision.id)
+     if(!hint.id||!uuid.test(hint.oracle_id))throw Error('Sem dados')
+     const prints=await api('search?unique=prints&order=released&q='+encodeURIComponent('game:paper lang:en oracleid:'+hint.oracle_id))
+     if(!Array.isArray(prints.data))throw Error('Sem dados')
+     const hintCard=card(hint)
+     const options=[hintCard,...prints.data.filter(d=>d.id!==hint.id).map(card)]
+     item.candidate={options,incomplete:!!prints.has_more}
+     if(cvCache.size>=180)cvCache.delete(cvCache.keys().next().value)
+     cvCache.set(item.vision.id,item.candidate)
+    }catch{item.cvPending=true}
+    if(!active&&$('#live-items')&&version===cvReviewVersion)drawReview()
+   }
+  }finally{
+   cvBusy=false
+   if(!active&&$('#live-items')&&version!==cvReviewVersion)void resolveReview(cvReviewVersion)
+  }
+ }
+
  let knownProbes=[]
  const normText=value=>String(value??'').replace(/[^\p{L}\p{M} ,’'-]/gu,' ').trim().replace(/\s+/g,' ')
  const tell=text=>{if(active)Android.liveFeedback(text)}
@@ -114,14 +157,27 @@
  function start(){
   if(active||starting)return
   if(!window.Android?.startLive){notice('Disponível no APK Android.');return}
-  starting=true; Android.startLive()
+  cvMode=!!window.Android?.hasCollector?.();starting=true; Android.startLive()
  }
  function review(){
-  modal('Revisar leituras', '<div class=row><button id=live-again>Continuar escaneando</button><button class=primary id=live-save>Salvar selecionadas</button></div><div id=live-items></div>')
+  const version=++cvReviewVersion
+  drawReview()
+  void resolveReview(version)
+ }
+ function drawReview(){
+  modal('Revisar leituras', '<div class=row><button id=live-again>Continuar escaneando</button><button class=primary id=live-save>Salvar selecionadas</button><button id=live-retry hidden>Buscar detalhes</button></div><div id=live-items></div>')
   $('#live-again').onclick=start
+  $('#live-retry').onclick=()=>{for(const item of entries)item.cvPending=false;review()}
+  $('#live-retry').hidden=!entries.some(item=>item.cvPending&&!item.candidate)
+
   if(!entries.length)$('#live-items').textContent='Nenhuma carta reconhecida pela arte. Tente novamente ou feche para voltar à coleção.'
   for(const [i,item] of entries.entries()){
    const element=document.createElement('div')
+   if(!item.candidate){
+    element.innerHTML='<hr><b>Carta '+(i+1)+' reconhecida</b><p>'+(item.cvPending?'Os detalhes precisam de conexão com o Scryfall.':'Buscando os detalhes para revisão…')+'</p><button>Remover</button>'
+    element.querySelector('button').onclick=()=>{entries.splice(i,1);review()}
+    $('#live-items').append(element);continue
+   }
    const {options,incomplete}=item.candidate
    element.innerHTML='<hr><b>'+esc(options[0].en)+'</b><label>Edição<select aria-label="Edição '+(i+1)+'"><option value="">Confirme a edição e o número</option>'+options.map((p,index)=>'<option value="'+(index+1)+'">'+esc(p.set+' #'+p.num+' · '+p.ed)+'</option>').join('')+'</select></label>'+(incomplete?'<small>Nem todas as impressões estão listadas. Se não encontrar a sua, use a busca manual.</small>':'')+'<div class=row><label>Foil <input style="width:auto;display:inline" type=checkbox></label><label>Quantidade <input type=number min=1 max=99></label><button>Remover</button></div>'
    const [foil,qty]=element.querySelectorAll('input')
@@ -153,8 +209,10 @@
   }
  }
  window.ManaLive={start,event(type,value){
-  if(type==='ready'){starting=false;active=true;epoch++;stable='';streak=0;latched='';timer()}
+  if(type==='ready'){starting=false;active=true;epoch++;stable='';streak=0;latched='';if(cvMode)tell('Preparando reconhecimento local. Enquadre a carta inteira.');timer()}
   if(type==='frame'&&active)void read(value)
+  if(type==='cv-result'&&active)cvHit(value)
+  if(type==='cv-error'&&active)tell(value+' Volte e use a busca manual.')
   if(type==='rearm'){latched='';stable='';streak=0}
   if(type==='closed'){starting=false;active=false;epoch++;review()}
   if(type==='error'){starting=false;active=false;epoch++;notice(value)}
