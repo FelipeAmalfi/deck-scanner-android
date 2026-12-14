@@ -13,6 +13,49 @@ public class Main extends Activity {
  ValueCallback<Uri[]> callback;
  String pending;
  WebView web;
+ LiveCamera live;
+ final int CAMERA_REQUEST = 41;
+ @JavascriptInterface public void startLive(){
+  runOnUiThread(()->{
+   if(live!=null)return;
+   if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+    requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA_REQUEST);
+   }else showLive();
+  });
+ }
+ void showLive(){
+  if(live!=null)return;
+  live=new LiveCamera(this);
+  addContentView(live,new android.view.ViewGroup.LayoutParams(-1,-1));
+ }
+ @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+  super.onRequestPermissionsResult(code,permissions,grants);
+  if(code!=CAMERA_REQUEST)return;
+  if(grants.length>0 && grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)showLive();
+  else liveEvent("error","Permita o uso da câmera para escanear ao vivo.");
+ }
+ void liveEvent(String event,String value){
+  web.evaluateJavascript("window.ManaLive?.event("+org.json.JSONObject.quote(event)+","+org.json.JSONObject.quote(value)+")",null);
+ }
+ @JavascriptInterface public void nextLiveFrame(){
+  runOnUiThread(()->{if(live!=null)live.frame();});
+ }
+ @JavascriptInterface public void liveFeedback(String value){
+  runOnUiThread(()->{if(live!=null)live.feedback(value);});
+ }
+ void closeLive(){
+  if(live==null)return;
+  live.dispose();
+  ((android.view.ViewGroup)live.getParent()).removeView(live);
+  live=null;
+  liveEvent("closed","");
+ }
+ @Override protected void onPause(){ closeLive();super.onPause(); }
+ @Override public void onConfigurationChanged(android.content.res.Configuration config){
+  super.onConfigurationChanged(config);
+  closeLive();
+ }
+
  @Override public void onCreate(Bundle state){
   super.onCreate(state);
   web=new WebView(this);
@@ -78,6 +121,7 @@ public class Main extends Activity {
   }
  }
  public void onBackPressed(){
+  if(live!=null){closeLive();return;}
   web.evaluateJavascript("document.querySelector('dialog').open",v->{
    if("true".equals(v))web.evaluateJavascript("document.querySelector('dialog').close()",null);
    else moveTaskToBack(true);
