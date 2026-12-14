@@ -10,11 +10,17 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 cp -a "$repo"/{AndroidManifest.xml,assets,build.sh,cv_android,res,src} "$scratch/"
 cd "$scratch"
-sed -i -e 's/package="br.app.manascanner"/package="br.app.manascanner.visionpreview"/' \
+package=br.app.manascanner.visionpreview
+label="Mana CollectorVision"
+if [[ "${MANA_DIAGNOSTIC:-0}" == 1 ]]; then
+ package=br.app.manascanner.visiondiagnostic
+ label="Mana Scanner Teste"
+fi
+sed -i -e "s/package=\"br.app.manascanner\"/package=\"$package\"/" \
  -e 's/android:name="\.Main"/android:name="br.app.manascanner.Main"/' \
  -e 's/android:name="\.Photo"/android:name="br.app.manascanner.Photo"/' \
- -e 's/br.app.manascanner.photo/br.app.manascanner.visionpreview.photo/' \
- -e 's/android:label="Mana"/android:label="Mana CollectorVision"/' AndroidManifest.xml
-sed -i 's/br.app.manascanner.photo\/name.jpg/br.app.manascanner.visionpreview.photo\/name.jpg/' src/Photo.java
+ -e "s/br.app.manascanner.photo/$package.photo/" \
+ -e "s/android:label=\"Mana\"/android:label=\"$label\"/" AndroidManifest.xml
+sed -i "s|br.app.manascanner.photo/name.jpg|$package.photo/name.jpg|" src/Photo.java
 ./build.sh
 cp Mana.apk "$out"

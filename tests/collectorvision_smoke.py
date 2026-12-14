@@ -11,7 +11,7 @@ import numpy as np
 import onnxruntime as ort
 from PIL import Image
 
-files, samples = map(Path, sys.argv[1:])
+files, samples = map(Path, sys.argv[1:3])
 ids = json.loads((files / "cards.json").read_text())
 oracles = json.loads((files / "oracle.json").read_text())
 table = np.fromfile(files / "embeddings.bin", dtype="<f2").astype(np.float32).reshape(len(ids), 128)
@@ -43,17 +43,43 @@ def detect(img):
     width=np.linalg.norm(pts[1]-pts[0])+np.linalg.norm(pts[3]-pts[2])
     height=np.linalg.norm(pts[3]-pts[0])+np.linalg.norm(pts[2]-pts[1])
     if not .44<width/height<1.05:return None
-    a,b=[],[]
-    for (x,y),(u,v) in zip(((0,0),(447,0),(447,447),(0,447)),pts):
-        a.extend(([x,y,1,0,0,0,-u*x,-u*y],[0,0,0,x,y,1,-v*x,-v*y]))
-        b.extend((u,v))
-    crop=img.transform((448,448),Image.Transform.PERSPECTIVE,np.linalg.solve(a,b),Image.Resampling.BILINEAR)
+    crop=warp(img,pts,(448,448))
     emb=next(iter(model(embedder,crop,448).values())).reshape(128)
     emb=emb/np.linalg.norm(emb)
     scores=table@emb
     best=int(scores.argmax())
     margin=next((scores[best]-scores[i] for i in np.argsort(-scores) if oracles[i]!=oracles[best]),2.)
     return (ids[best],oracles[best],float(scores[best]),float(margin))
+
+def warp(img, pts, out):
+    a,b=[],[]
+    right,bottom=out[0]-1,out[1]-1
+    for (x,y),(u,v) in zip(((0,0),(right,0),(right,bottom),(0,bottom)),pts):
+        a.extend(([x,y,1,0,0,0,-u*x,-u*y],[0,0,0,x,y,1,-v*x,-v*y]))
+        b.extend((u,v))
+    return img.transform(out,Image.Transform.PERSPECTIVE,np.linalg.solve(a,b),Image.Resampling.BILINEAR)
+
+def accepted(result, expected):
+    return result is not None and result[1]==expected and result[2]>=.55 and result[3]>=.045
+
+def small_card_in_guide(img, expected):
+    # Canonical card at half the guide width, on a phone-shaped frame.
+    # No title OCR or reference API is available here.
+    pts=model(detector,img,384)["corners"].reshape(4,2)*np.array(img.size)
+    mid=pts.mean(axis=0)
+    pts=pts[np.argsort(np.arctan2(pts[:,1]-mid[1],pts[:,0]-mid[0]))]
+    pts=np.roll(pts,-int(np.argmin((pts/np.array(img.size)).sum(axis=1))),axis=0)
+    w,h=540,1200
+    gw=min(w*.78,h*.61*.715)
+    gh=gw/.715
+    cx,cy=w/2,(h-gh)*.44+gh/2
+    tw,th=round(gw*.50),round(gh*.50)
+    frame=Image.new("RGB",(w,h),(55,55,55))
+    frame.paste(warp(img,pts,(tw,th)),(round(cx-tw/2),round(cy-th/2)))
+    roi=tuple(round(v) for v in (cx-gw*.60,cy-gh*.60,cx+gw*.60,cy+gh*.60))
+    assert not accepted(detect(frame),expected),"fixture did not reproduce distance failure"
+    assert accepted(detect(frame.crop(roi)),expected),"small card in guide not recognized"
+    assert not accepted(detect(Image.new("RGB",frame.size,(55,55,55)).crop(roi)),expected)
 
 passed=0
 titles_passed=0
@@ -65,7 +91,11 @@ for path in sorted(samples.glob("*.jpg")):
     t=time.perf_counter()
     result=detect(img)
     dt=(time.perf_counter()-t)*1000
-    ok=result is not None and result[1]==oracles[ids.index(match[1])] and result[2]>=.55 and result[3]>=.045
+    expected=oracles[ids.index(match[1])]
+    ok=accepted(result,expected)
+    if "--guide" in sys.argv[3:]:
+        small_card_in_guide(img,expected)
+        print("  Half-guide card: full frame misses, guide crop matches.")
     passed+=ok
     if "hidden_name" in path.name:titles_passed+=ok
     print(f"{path.name}: {result} {dt:.0f} ms on desktop CPU; {'correct card identity' if ok else 'not accepted'}")

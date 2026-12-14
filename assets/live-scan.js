@@ -3,11 +3,10 @@
  let active=false, starting=false, epoch=0, entries=[], stable='', streak=0, latched='', lastLookup=-Infinity, resetAt=0
  const index=new Map(), queried=new Set()
  const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/
- let cvMode=false,cvWarmed=false,cvCache=new Map(),cvBusy=false,cvReviewVersion=0
+ let cvMode=false,cvCache=new Map(),cvBusy=false,cvReviewVersion=0
  function cvHit(value){
   if(!active||!cvMode)return
   try{
-   if(!cvWarmed){cvWarmed=true;tell('Enquadre a carta inteira. O reconhecimento roda no aparelho.')}
    if(!value){stable='';streak=0;return}
    const hit=JSON.parse(value)
    if(!uuid.test(hit.id)||!uuid.test(hit.oracle))return
@@ -209,8 +208,9 @@
   }
  }
  window.ManaLive={start,event(type,value){
-  if(type==='ready'){starting=false;active=true;epoch++;stable='';streak=0;latched='';if(cvMode)tell('Preparando reconhecimento local. Enquadre a carta inteira.');timer()}
+  if(type==='ready'){starting=false;active=true;epoch++;stable='';streak=0;latched='';timer()}
   if(type==='frame'&&active)void read(value)
+  if(type==='cv-waiting'&&active){stable='';streak=0;timer()}
   if(type==='cv-result'&&active)cvHit(value)
   if(type==='cv-error'&&active)tell(value+' Volte e use a busca manual.')
   if(type==='rearm'){latched='';stable='';streak=0}

@@ -28,3 +28,9 @@ Compare com o APK anterior. Em **Adicionar → Escanear ao vivo**, tente cinco c
 ## Verificação automatizada
 
 `tests/CvCatalogSearchTest.java` cobre duplicatas por identidade, rejeição de empate entre cartas distintas e decodificação FP16. O teste de fumaça `python tests/collectorvision_smoke.py /tmp/mana-cv-deps /caminho/CollectorVision/examples/images` usa imagens do autor em CPU e inclui título coberto e fundo vazio.
+
+### Regressão de distância e estado da câmera
+
+Execute o teste de fumaça com `--guide`. As três cartas do autor são inseridas em um quadro vertical com metade da largura da moldura. O teste confirma que o quadro inteiro não as aceita, que o recorte com margem as reconhece e que o recorte vazio não é aceito. `node --test tests/*.test.cjs` também cobre a espera da câmera, a confirmação em dois quadros e a ausência de duplicatas enquanto a carta fica parada. Esses testes não substituem a validação da câmera nem medem a velocidade no telefone.
+
+Para instalar uma variante de diagnóstico ao lado da versão anterior, compile com `MANA_DIAGNOSTIC=1`; o nome será **Mana Scanner Teste**. A tela informa separadamente se aguarda a câmera, se ainda está buscando ou se encontrou uma possível carta. Os logs locais usam a tag `ManaCV` e não contêm imagens da câmera.
