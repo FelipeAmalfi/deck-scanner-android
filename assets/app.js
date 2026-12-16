@@ -36,12 +36,17 @@ function render(){
  let total=visible.reduce((s,c)=>s+c.qty,0)
  $('#stats').textContent=total+' carta(s) · '+visible.length+' registro(s) · '+folders().length+' pasta(s)'
  let main=$('main')
- main.innerHTML=visible.map(row).join('')||`<div id=blank><img src=mana.png><h2>${db.cards.length?'Nenhuma carta aqui':'Sua primeira carta'}</h2><p>${db.cards.length?'Confira os filtros e a pasta selecionada.':'Fotografe o nome ou digite para buscar. A identidade de cor define a pasta automaticamente.'}</p><button class=primary>Adicionar carta</button></div>`
+ main.innerHTML=visible.map(row).join('')||`<div id=blank><img src=mana.png><h2>${db.cards.length?'Nenhuma carta aqui':'Sua primeira carta'}</h2><p>${db.cards.length?'Confira os filtros e a pasta selecionada.':'Escaneie ao vivo ou digite para buscar. A identidade de cor define a pasta automaticamente.'}</p><button class=primary>Adicionar carta</button></div>`
  if(!visible.length)main.querySelector('button').onclick=add
  else [...main.children].forEach((el,i)=>el.onclick=()=>edit(visible[i]))
 }
 for(let el of document.querySelectorAll('body > div input,details input,details select'))el.oninput=render
 let worker,queue=Promise.resolve()
+function getOcrWorker(){
+ let base=location.origin+'/ocr/'
+ worker??=Tesseract.createWorker(['por','eng'],1,{langPath:base.slice(0,-1),workerPath:base+'worker.min.js',corePath:base+'tesseract-core-lstm.wasm.js'})
+ return worker
+}
 function api(path){
  const task=queue.then(async()=>{
  let r=await fetch('https://api.scryfall.com/cards/'+path,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(18000)})
@@ -88,7 +93,8 @@ function prints(c){
  results('oracleid:'+c.oracle+' game:paper lang:en',true)
 }
 function add(){
- modal('Adicionar carta',`<small>Enquadre só a faixa com o nome, na horizontal. Evite reflexos e símbolos de mana.</small><label class=btn>◎ Fotografar nome<input hidden style="display:none" type=file accept="image/*" capture=environment></label><canvas hidden id=photo></canvas><form class=row><input required id=term placeholder="Nome em português ou inglês"><button class=primary>Buscar</button></form><div id=results></div>`)
+ modal('Adicionar carta',`${window.Android?.startLive?'<button class="primary" id="live-scan">Escanear ao vivo</button>':''}<small>Para a busca por foto, enquadre só a faixa com o nome, na horizontal. Evite reflexos e símbolos de mana.</small><label class=btn>◎ Fotografar nome<input hidden style="display:none" type=file accept="image/*" capture=environment></label><canvas hidden id=photo></canvas><form class=row><input required id=term placeholder="Nome em português ou inglês"><button class=primary>Buscar</button></form><div id=results></div>`)
+ if($('#live-scan'))$('#live-scan').onclick=()=>window.ManaLive.start()
  $('form').onsubmit=e=>{e.preventDefault();let q=$('#term').value.trim().replace(/["()]/g,'');if(q)results('game:paper (lang:pt or lang:en) "'+q+'"')}
  $('section input[type=file]').onchange=async e=>{
  let file=e.target.files[0];if(!file)return
@@ -99,9 +105,7 @@ function add(){
  if(token!==generation)return
  let canvas=$('#photo');canvas.hidden=false;canvas.width=1400;canvas.height=Math.min(2300,1400*im.height/im.width)
  canvas.getContext('2d').drawImage(im,0,0,canvas.width,canvas.height);im.close()
- let base=location.origin+'/ocr/'
- worker??=Tesseract.createWorker(['por','eng'],1,{langPath:base.slice(0,-1),workerPath:base+'worker.min.js',corePath:base+'tesseract-core-lstm.wasm.js'})
- let w=await worker;await w.setParameters({tessedit_pageseg_mode:'6'})
+ let w=await getOcrWorker();await w.setParameters({tessedit_pageseg_mode:'6'})
  let {data}=await w.recognize(canvas)
  if(token!==generation)return
  $('#term').value=data.text.split('\n').find(x=>/\p{L}{3}/u.test(x))?.replace(/[^\p{L} ,’'-]/gu,'').trim()||''

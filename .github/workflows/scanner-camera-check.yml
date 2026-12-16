@@ -1,0 +1,49 @@
+name: Scanner camera check
+on:
+  workflow_dispatch:
+  push:
+    branches: [esquie/live-card-scanner]
+    paths:
+      - '.github/workflows/scanner-camera-check.yml'
+      - 'tests/camera_emulator.*'
+permissions:
+  contents: read
+jobs:
+  camera:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare signed temporary test build and fixtures
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64" PATH="$JAVA_HOME_17_X64/bin:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install numpy onnxruntime pillow
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | sed -n '1p'
+          echo 'Preparing pinned recognition assets'
+          bash scripts/prepare-collectorvision.sh "$RUNNER_TEMP/cv"
+          echo 'Downloading public test fixtures'
+          mkdir "$RUNNER_TEMP/cv-samples"
+          upstream=https://raw.githubusercontent.com/HanClinto/CollectorVision/5b562f4ec62fed6938891c4f2209426ff5a07c0a/examples/images
+          for sample in 7286819f-6c57-4503-898c-528786ad86e9_sample.jpg d0def54b-9f0a-4ab1-9df9-25506a06350c_hidden_name.jpg; do
+            curl -fLsS --retry 2 --max-time 60 "$upstream/$sample" -o "$RUNNER_TEMP/cv-samples/$sample"
+          done
+          OPENBLAS_NUM_THREADS=1 "$RUNNER_TEMP/python/bin/python" tests/camera_emulator.py "$RUNNER_TEMP/cv" "$RUNNER_TEMP/cv-samples" "$RUNNER_TEMP"
+          echo 'Building diagnostic APK'
+          CV_DIR="$RUNNER_TEMP/cv" MANA_DIAGNOSTIC=1 MANA_KEY="$RUNNER_TEMP/mana.jks" bash scripts/build-collectorvision-preview.sh "$RUNNER_TEMP/mana.apk"
+      - name: Run the virtual rear camera through the installed app
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          bash tests/camera_emulator.sh "$RUNNER_TEMP"
